@@ -17,7 +17,7 @@ interface ScreenshotDropzoneProps {
 
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_FILES = 4;
-const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 3 * 1024 * 1024; // Keeps base64 JSON safely under Vercel's 4.5MB limit
 
 function readFileAsBase64(file: File): Promise<{ dataBase64: string; previewUrl: string }> {
   return new Promise((resolve, reject) => {
@@ -30,6 +30,65 @@ function readFileAsBase64(file: File): Promise<{ dataBase64: string; previewUrl:
     reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
     reader.readAsDataURL(file);
   });
+}
+
+async function prepareScreenshot(
+  file: File
+): Promise<{ mimeType: string; dataBase64: string; previewUrl: string; sizeBytes: number }> {
+  const initial = await readFileAsBase64(file);
+  if (file.size <= 900 * 1024) {
+    return {
+      mimeType: file.type,
+      dataBase64: initial.dataBase64,
+      previewUrl: initial.previewUrl,
+      sizeBytes: file.size,
+    };
+  }
+
+  // Downscale large mobile/desktop screenshots so 1-4 uploads fit comfortably within serverless limits
+  const img = new Image();
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve();
+    img.onerror = () => reject(new Error(`Failed to decode ${file.name}`));
+    img.src = initial.previewUrl;
+  });
+
+  const maxDim = 1800;
+  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.width * scale));
+  canvas.height = Math.max(1, Math.round(img.height * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return {
+      mimeType: file.type,
+      dataBase64: initial.dataBase64,
+      previewUrl: initial.previewUrl,
+      sizeBytes: file.size,
+    };
+  }
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+  const targetMime = 'image/jpeg';
+  const compressedUrl = canvas.toDataURL(targetMime, 0.86);
+  const compressedB64 = compressedUrl.split(',')[1] || initial.dataBase64;
+  const approxBytes = Math.floor((compressedB64.length * 3) / 4);
+
+  if (approxBytes >= file.size) {
+    return {
+      mimeType: file.type,
+      dataBase64: initial.dataBase64,
+      previewUrl: initial.previewUrl,
+      sizeBytes: file.size,
+    };
+  }
+
+  return {
+    mimeType: targetMime,
+    dataBase64: compressedB64,
+    previewUrl: compressedUrl,
+    sizeBytes: approxBytes,
+  };
 }
 
 export const ScreenshotDropzone: React.FC<ScreenshotDropzoneProps> = ({
@@ -61,20 +120,20 @@ export const ScreenshotDropzone: React.FC<ScreenshotDropzoneProps> = ({
         setErrorMsg(`Unsupported file "${file.name}". Upload PNG, JPG, or WebP screenshots.`);
         return;
       }
-      runningBytes += file.size;
-      if (runningBytes > MAX_TOTAL_BYTES) {
-        setErrorMsg('Combined screenshot size exceeds 8 MB. Use fewer or compressed screenshots.');
-        return;
-      }
       try {
-        const { dataBase64, previewUrl } = await readFileAsBase64(file);
+        const prepared = await prepareScreenshot(file);
+        runningBytes += prepared.sizeBytes;
+        if (runningBytes > MAX_TOTAL_BYTES) {
+          setErrorMsg('Combined screenshot size exceeds 3 MB after optimization. Upload fewer screenshots.');
+          return;
+        }
         nextImages.push({
           id: `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           name: file.name,
-          mimeType: file.type,
-          dataBase64,
-          previewUrl,
-          sizeBytes: file.size,
+          mimeType: prepared.mimeType,
+          dataBase64: prepared.dataBase64,
+          previewUrl: prepared.previewUrl,
+          sizeBytes: prepared.sizeBytes,
         });
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'Unable to read screenshot.');
@@ -112,9 +171,20 @@ export const ScreenshotDropzone: React.FC<ScreenshotDropzoneProps> = ({
         }),
       });
 
-      const payload = (await response.json()) as EduprimeParseResponse & { error?: string };
-      if (!response.ok) {
-        throw new Error(payload.error || `Parser returned status ${response.status}`);
+      const rawText = await response.text();
+      let payload: (EduprimeParseResponse & { error?: string }) | null = null;
+      if (rawText) {
+        try {
+          payload = JSON.parse(rawText) as EduprimeParseResponse & { error?: string };
+        } catch {
+          payload = null;
+        }
+      }
+      if (!response.ok || !payload) {
+        throw new Error(
+          payload?.error ||
+            (rawText && rawText.length < 220 ? rawText : `Parser returned status ${response.status}`)
+        );
       }
 
       const lowCount = payload.courses.filter((c) => c.confidence === 'LOW').length;
