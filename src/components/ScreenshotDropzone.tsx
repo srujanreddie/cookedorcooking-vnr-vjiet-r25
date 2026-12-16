@@ -181,6 +181,12 @@ export const ScreenshotDropzone: React.FC<ScreenshotDropzoneProps> = ({
         }
       }
       if (!response.ok || !payload) {
+        if (response.status === 405) {
+          const allowHdr = response.headers.get('allow') || 'none';
+          throw new Error(
+            `Parser returned HTTP 405 (Allow: ${allowHdr}). POST /api/parse-eduprime hit static hosting instead of the API backend. Locally use "npm run dev" (not "vite preview"); on Vercel verify /api/health returns {"ok":true}.`
+          );
+        }
         throw new Error(
           payload?.error ||
             (rawText && rawText.length < 220 ? rawText : `Parser returned status ${response.status}`)
