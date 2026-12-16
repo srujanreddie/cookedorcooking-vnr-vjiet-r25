@@ -1,13 +1,19 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { parseEduprimeRequest } from '../src/lib/eduprimeParser.ts';
+import { parseEduprimeRequest } from '../src/lib/eduprimeParser';
 
 type VercelRequest = IncomingMessage & { body?: unknown };
 type VercelResponse = ServerResponse & {
   status: (code: number) => VercelResponse;
   json: (data: unknown) => void;
+  end: (chunk?: unknown) => void;
 };
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
