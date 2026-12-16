@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeParsedResult, parseEduprimeRequest } from './eduprimeParser';
+import { normalizeParsedResult, parseEduprimeRequest } from '../../api/parse-eduprime';
 
 test('parseEduprimeRequest validates missing API key and invalid payloads', async () => {
   const noKey = await parseEduprimeRequest({ images: [] }, undefined);

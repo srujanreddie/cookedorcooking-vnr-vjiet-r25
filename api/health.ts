@@ -1,14 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-type VercelResponse = ServerResponse & {
-  status: (code: number) => VercelResponse;
-  json: (data: unknown) => void;
-};
-
-export default function handler(req: IncomingMessage, res: VercelResponse) {
+export default function handler(req: IncomingMessage, res: ServerResponse) {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
   if (req.method !== 'GET') {
-    res.status(405).json({ error: 'Method not allowed' });
+    res.statusCode = 405;
+    res.end(JSON.stringify({ error: 'Method not allowed' }));
     return;
   }
-  res.status(200).json({ ok: true });
+  res.statusCode = 200;
+  res.end(JSON.stringify({ ok: true }));
 }
